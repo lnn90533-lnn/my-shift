@@ -99,7 +99,6 @@ input[type=file]{display:none}
   <div class="legend">
     <span><i style="background:var(--early)"></i>早班</span>
     <span><i style="background:var(--late)"></i>晚班</span>
-    <span><i style="background:var(--nail)"></i>美甲預約</span>
     <span><i style="background:var(--off)"></i>休假</span>
   </div>
   <button class="secondary" id="brushToggle" style="margin-top:10px">🖌 快速填入模式（選班別 → 連點日期）</button>
@@ -150,7 +149,6 @@ const SHIFTS = [
   {key:'晚2', full:'晚2 12:00', type:'late',  short:'晚2', time:'12:00'},
   {key:'晚3', full:'晚3 13:00', type:'late',  short:'晚3', time:'13:00'},
   {key:'晚4', full:'晚4 14:00', type:'late',  short:'晚4', time:'14:00'},
-  {key:'美甲', full:'美甲預約', type:'nail',  short:'美甲', time:''},
   {key:'休',  full:'休假 ʚĭɞ ˃ ᵕ ˂', type:'off', short:'休假', time:''}
 ];
 const STORE_KEY = 'shift_calendar_v1';
@@ -364,11 +362,6 @@ function tokenize(rowChars){
       continue;
     }
     if(c==='休'){ tokens.push({key:'休', x:rowChars[i].x, guessed:false}); continue; }
-    if(/[美甲預約]/.test(c)){
-      let j=i, sx=0, k=0;
-      while(j<n && /[美甲預約]/.test(rowChars[j].ch)){ sx+=rowChars[j].x; k++; j++; }
-      tokens.push({key:'美甲', x:sx/k, guessed:false}); i=j-1; continue;
-    }
     if(/[1-4]/.test(c) && /[1-4]/.test(rowChars[i].o)){
       tokens.push({key:'晚'+c, x:rowChars[i].x, guessed:true});
     }
@@ -470,15 +463,17 @@ function prepCell(src, sx, sy, sw, sh){
   const im=g.getImageData(0,0,W,H), d=im.data, n=W*H;
   const gray=new Uint8Array(n);
   for(let i=0;i<n;i++) gray[i]=(d[i*4]*0.299+d[i*4+1]*0.587+d[i*4+2]*0.114)|0;
-  const th=otsuTh(gray);
-  let dark=0; for(let i=0;i<n;i++) if(gray[i]<th) dark++;
-  const invert = dark>n*0.5;
+  const inner=new Uint8Array(w*h);
+  for(let yy=0;yy<h;yy++) for(let xx=0;xx<w;xx++) inner[yy*w+xx]=gray[(yy+pad)*W+(xx+pad)];
+  const th=otsuTh(inner);
+  let dark=0; for(let i=0;i<inner.length;i++) if(inner[i]<=th) dark++;
+  const invert = dark>inner.length*0.5;
   const mg=pad+Math.max(2,Math.round(h*0.05));
   const cols=new Uint16Array(W);
   let inkCount=0;
   for(let y=0;y<H;y++){
     for(let x=0;x<W;x++){
-      let ink=(gray[y*W+x]<th)!==invert ? 1:0;
+      let ink=(gray[y*W+x]<=th)!==invert ? 1:0;
       if(x<mg||x>=W-mg||y<mg||y>=H-mg) ink=0;
       const o=(y*W+x)*4, v=ink?0:255;
       d[o]=d[o+1]=d[o+2]=v; d[o+3]=255;
@@ -520,7 +515,6 @@ function parseCell(raw){
   const s=[...String(raw).replace(/\s+/g,'')].map(c=>CHAR_FIX[c]||c).join('');
   if(!s) return null;
   if(/休|假/.test(s)) return {key:'休'};
-  if(/[美甲預約]/.test(s)) return {key:'美甲'};
   const p=s.match(/[早晚]/), dg=s.match(/[1-4]/);
   if(p) return {key:p[0]+(dg?dg[0]:'?'), pre:p[0], dg:dg?dg[0]:null};
   if(dg) return {key:'晚'+dg[0], pre:'晚', dg:dg[0], guessed:true};
@@ -583,7 +577,7 @@ $('file').addEventListener('change', async e=>{
         dw = await Tesseract.createWorker('eng', 1, {});
         await dw.setParameters({tessedit_pageseg_mode:'10', tessedit_char_whitelist:'1234'});
       }catch(_){ dw=null; }
-      const WL='早晚休假美甲預約約1234';
+      const WL='早晚休假1234';
       const top=Math.max(0,loc.ny-loc.nh*0.7), hh=Math.min(canvas.height-top, loc.nh*1.4);
       await worker.setParameters({tessedit_pageseg_mode:'7', tessedit_char_whitelist:WL});
       for(let d=1; d<=dim; d++){
