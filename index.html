@@ -76,6 +76,14 @@ input[type=file]{display:none}
 .opt.wide{grid-column:1 / -1}
 .sheet .foot{margin-top:12px}
 .clear{background:rgba(255,69,58,.15);color:#ff453a}
+
+.brush{display:none;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{width:auto;padding:8px 12px;font-size:15px;background:var(--bg);color:var(--text);border-left:5px solid var(--other);border-radius:10px}
+.chip.early{border-color:var(--early)} .chip.late{border-color:var(--late)}
+.chip.nail{border-color:var(--nail)} .chip.off{border-color:var(--off)} .chip.clear{border-color:#ff453a}
+.chip.sel{outline:3px solid var(--accent)}
+#dbgWrap{overflow-x:auto;margin:8px 0}
+#dbgCanvas{display:block}
 </style>
 </head>
 <body>
@@ -94,6 +102,8 @@ input[type=file]{display:none}
     <span><i style="background:var(--nail)"></i>美甲預約</span>
     <span><i style="background:var(--off)"></i>休假</span>
   </div>
+  <button class="secondary" id="brushToggle" style="margin-top:10px">🖌 快速填入模式（選班別 → 連點日期）</button>
+  <div class="brush" id="brushBar"></div>
 </div>
 
 <div class="card stack">
@@ -101,6 +111,11 @@ input[type=file]{display:none}
   <input type="file" id="file" accept="image/*">
   <div class="progress" id="pbar"><div id="pfill"></div></div>
   <div class="note" id="pmsg">辨識後會填入目前顯示的月份，可再點日期微調。</div>
+  <details id="dbgBox" style="display:none">
+    <summary class="note">查看辨識細節（核對用）</summary>
+    <div id="dbgWrap"><canvas id="dbgCanvas"></canvas></div>
+    <pre id="dbgText" class="note" style="white-space:pre-wrap"></pre>
+  </details>
   <button class="secondary todaybtn" id="todayBtn" style="width:100% !important;display:none">回到今天</button>
 </div>
 
@@ -188,7 +203,7 @@ function render(){
       if(inf.time){ const s=document.createElement('small'); s.textContent=inf.time; tag.appendChild(s); }
       cell.appendChild(tag);
     }
-    cell.addEventListener('click', ()=>openSheet(d));
+    cell.addEventListener('click', ()=>onCell(d));
     grid.appendChild(cell);
   }
 }
@@ -196,6 +211,34 @@ function render(){
 $('prev').onclick = ()=>{ viewM--; if(viewM<0){viewM=11;viewY--;} render(); };
 $('next').onclick = ()=>{ viewM++; if(viewM>11){viewM=0;viewY++;} render(); };
 $('todayBtn').onclick = ()=>{ const t=new Date(); viewY=t.getFullYear(); viewM=t.getMonth(); render(); };
+
+/* ========== 快速填入模式 ========== */
+let brushOn=false, brush=null;
+function buildBrush(){
+  const bar=$('brushBar'); bar.innerHTML='';
+  SHIFTS.map(x=>({label:x.short,val:x.full,type:x.type})).concat([{label:'清除',val:'',type:'clear'}]).forEach(o=>{
+    const b=document.createElement('button');
+    b.className='chip '+o.type+(brush===o.val?' sel':'');
+    b.textContent=o.label;
+    b.onclick=()=>{ brush=o.val; buildBrush(); };
+    bar.appendChild(b);
+  });
+}
+$('brushToggle').onclick=()=>{
+  brushOn=!brushOn;
+  $('brushBar').style.display=brushOn?'flex':'none';
+  $('brushToggle').textContent=brushOn?'✅ 完成（離開快速填入模式）':'🖌 快速填入模式（選班別 → 連點日期）';
+  if(brushOn) buildBrush();
+};
+function onCell(d){
+  if(brushOn){
+    if(brush===null){ showBanner('warn','請先在上方選一個班別（或「清除」），再點日期。'); return; }
+    const k=keyOf(viewY,viewM,d);
+    if(brush==='') delete data[k]; else data[k]=brush;
+    saveAll(data); render(); return;
+  }
+  openSheet(d);
+}
 
 /* ========== 選擇班別（底部面板） ========== */
 let editDay = null;
@@ -397,24 +440,127 @@ function mapDays(tokens, loc, dim){
   return res;
 }
 
+function otsuTh(gray){
+  const hist=new Array(256).fill(0);
+  for(let i=0;i<gray.length;i++) hist[gray[i]]++;
+  const total=gray.length; let sum=0;
+  for(let t=0;t<256;t++) sum+=t*hist[t];
+  let sB=0,wB=0,max=-1,th=128;
+  for(let t=0;t<256;t++){
+    wB+=hist[t]; if(!wB) continue;
+    const wF=total-wB; if(!wF) break;
+    sB+=t*hist[t];
+    const mB=sB/wB, mF=(sum-sB)/wF;
+    const v=wB*wF*(mB-mF)*(mB-mF);
+    if(v>max){ max=v; th=t; }
+  }
+  return th;
+}
+
+/* 裁出單一格子 → 放大 → 二值化（黑字白底）→ 清掉邊框 */
+function prepCell(src, sx, sy, sw, sh){
+  const sc=Math.max(1, Math.min(4, 110/sh));
+  const w=Math.max(8,Math.round(sw*sc)), h=Math.max(8,Math.round(sh*sc));
+  const pad=14, W=w+pad*2, H=h+pad*2;
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
+  const g=cv.getContext('2d',{willReadFrequently:true});
+  g.fillStyle='#fff'; g.fillRect(0,0,W,H);
+  g.imageSmoothingQuality='high';
+  g.drawImage(src,sx,sy,sw,sh,pad,pad,w,h);
+  const im=g.getImageData(0,0,W,H), d=im.data, n=W*H;
+  const gray=new Uint8Array(n);
+  for(let i=0;i<n;i++) gray[i]=(d[i*4]*0.299+d[i*4+1]*0.587+d[i*4+2]*0.114)|0;
+  const th=otsuTh(gray);
+  let dark=0; for(let i=0;i<n;i++) if(gray[i]<th) dark++;
+  const invert = dark>n*0.5;
+  const mg=pad+Math.max(2,Math.round(h*0.05));
+  const cols=new Uint16Array(W);
+  let inkCount=0;
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      let ink=(gray[y*W+x]<th)!==invert ? 1:0;
+      if(x<mg||x>=W-mg||y<mg||y>=H-mg) ink=0;
+      const o=(y*W+x)*4, v=ink?0:255;
+      d[o]=d[o+1]=d[o+2]=v; d[o+3]=255;
+      if(ink){ cols[x]++; inkCount++; }
+    }
+  }
+  g.putImageData(im,0,0);
+  let xl=-1,xr=-1;
+  for(let x=0;x<W;x++) if(cols[x]>=2){ if(xl<0) xl=x; xr=x; }
+  return {cv, W, H, cols, xl, xr, blank: (xl<0 || inkCount < W*H*0.004)};
+}
+
+/* 取出文字右側的數字部分，單獨辨識 1~4（避免 2/3 混淆） */
+function digitCrop(pc){
+  const {cv,H,cols,xl,xr}=pc;
+  const w=xr-xl+1;
+  if(w<10) return null;
+  let start=xl+Math.round(w*0.58);
+  let best=-1, x=xl+Math.round(w*0.35);
+  const lim=xl+Math.round(w*0.8), minGap=Math.max(2,Math.round(H*0.02));
+  while(x<lim){
+    if(cols[x]<1){
+      let e=x; while(e<=xr && cols[e]<1) e++;
+      if(e-x>=minGap) best=e;
+      x=e;
+    }else x++;
+  }
+  if(best>0 && best<=xr) start=best;
+  const cw=xr-start+1;
+  if(cw<4) return null;
+  const c=document.createElement('canvas'); c.width=cw+40; c.height=H;
+  const g=c.getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
+  g.drawImage(cv,start,0,cw,H,20,0,cw,H);
+  return c;
+}
+
+function parseCell(raw){
+  const s=[...String(raw).replace(/\s+/g,'')].map(c=>CHAR_FIX[c]||c).join('');
+  if(!s) return null;
+  if(/休|假/.test(s)) return {key:'休'};
+  if(/[美甲預約]/.test(s)) return {key:'美甲'};
+  const p=s.match(/[早晚]/), dg=s.match(/[1-4]/);
+  if(p) return {key:p[0]+(dg?dg[0]:'?'), pre:p[0], dg:dg?dg[0]:null};
+  if(dg) return {key:'晚'+dg[0], pre:'晚', dg:dg[0], guessed:true};
+  return null;
+}
+
+function drawDebug(src, loc, dim, final){
+  try{
+    const x0=Math.max(0,loc.a+loc.b*0.5), x1=Math.min(src.width,loc.a+loc.b*(dim+0.5));
+    const y0=Math.max(0,loc.ny-loc.nh*1.3), h=Math.min(src.height-y0, loc.nh*2.6);
+    if(x1-x0<50||h<10) return;
+    const sc=Math.max(0.6, Math.min(1.5, 1500/(x1-x0)));
+    const cv=$('dbgCanvas'); cv.width=Math.round((x1-x0)*sc); cv.height=Math.round(h*sc)+22;
+    const g=cv.getContext('2d');
+    g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height);
+    g.drawImage(src,x0,y0,x1-x0,h,0,22,cv.width,cv.height-22);
+    g.strokeStyle='rgba(255,0,0,.6)'; g.fillStyle='#d00'; g.font='bold 14px sans-serif'; g.textAlign='center';
+    for(let d=1; d<=dim; d++){
+      const xc=(loc.a+loc.b*d-x0)*sc, half=loc.b/2*sc;
+      g.beginPath(); g.moveTo(xc-half,22); g.lineTo(xc-half,cv.height); g.stroke();
+      g.fillText(d+(final[d]?'':'?'), xc, 16);
+    }
+  }catch(e){ console.warn(e); }
+}
+
 $('file').addEventListener('change', async e=>{
   const f = e.target.files && e.target.files[0];
   e.target.value='';
   if(!f) return;
   if(typeof Tesseract==='undefined'){ showBanner('err','Tesseract.js 載入失敗，請確認網路連線後重新整理頁面。'); return; }
   const y=viewY, m=viewM, dim=daysIn(y,m);
-  let phase=1;
+  let phase=1, worker=null, dw=null;
   try{
     setProgress(0.02,'處理圖片中…');
     const canvas = await loadCanvas(f);
-    const worker = await Tesseract.createWorker('chi_tra+eng', 1, {
+    worker = await Tesseract.createWorker('chi_tra+eng', 1, {
       logger: msg=>{
-        if(msg.status==='recognizing text'){
-          const base = phase===1?0.2:0.78, span = phase===1?0.55:0.17;
-          setProgress(base+msg.progress*span, (phase===1?'辨識整張表格… ':'精細辨識你的班表列… ')+Math.round(msg.progress*100)+'%');
-        }else if(/loading|initializ/.test(msg.status)){
-          setProgress(0.05+(msg.progress||0)*0.15, '載入辨識引擎與繁中語言包（首次較久）…');
-        }
+        if(phase!==1) return;
+        if(msg.status==='recognizing text') setProgress(0.2+msg.progress*0.4, '辨識整張表格… '+Math.round(msg.progress*100)+'%');
+        else if(/loading|initializ/.test(msg.status)) setProgress(0.05+(msg.progress||0)*0.15, '載入辨識引擎與繁中語言包（首次較久）…');
       }
     });
     try{ await worker.setParameters({tessedit_pageseg_mode:'11', preserve_interword_spaces:'1'}); }catch(_){}
@@ -424,57 +570,89 @@ $('file').addEventListener('change', async e=>{
     const loc = locate(words, dim);
     if(loc.error){ await worker.terminate(); setProgress(1,'辨識完成，但沒有結果。'); showBanner('err', loc.error); return; }
 
-    // 第一次：整張圖
+    // 整張圖辨識的結果（備援）
     const chars1 = wordsToChars(words, loc.ny, loc.nh);
     const idx = chars1.findIndex(c=>c.ch==='慈');
     const t1 = tokenize(normChars(chars1.slice(idx>=0 ? idx+1 : 0)));
-
-    // 第二次：只裁切「小慈」那一列再辨識一次（單行模式，通常更準）
-    let t2 = null;
-    try{
-      phase = 2;
-      const bandTop = Math.max(0, Math.round(loc.ny - loc.nh*0.9));
-      const bandH = Math.min(canvas.height-bandTop, Math.round(loc.nh*1.8));
-      const cropX = Math.max(0, Math.round(loc.rightX));
-      const cropW = canvas.width - cropX;
-      const sc = Math.max(1, Math.min(3, 110/bandH, 5000/cropW));
-      const pad = 20;
-      const c2 = document.createElement('canvas');
-      c2.width = Math.round(cropW*sc)+pad*2; c2.height = Math.round(bandH*sc)+pad*2;
-      const g = c2.getContext('2d');
-      g.fillStyle='#fff'; g.fillRect(0,0,c2.width,c2.height);
-      g.imageSmoothingQuality='high';
-      g.drawImage(canvas, cropX, bandTop, cropW, bandH, pad, pad, Math.round(cropW*sc), Math.round(bandH*sc));
-      await worker.setParameters({tessedit_pageseg_mode:'7'});
-      const r2 = await worker.recognize(c2, {}, {blocks:true});
-      const ch2 = wordsToChars(getWords(r2.data), null, 0).map(c=>({ch:c.ch, x:(c.x-pad)/sc+cropX}));
-      t2 = tokenize(normChars(ch2));
-    }catch(err2){ console.warn('第二次辨識失敗', err2); }
-    await worker.terminate();
-    setProgress(0.97,'整理辨識結果…');
-
     const m1 = mapDays(t1.tokens, loc, dim);
-    const m2 = t2 ? mapDays(t2.tokens, loc, dim) : {};
-    let count=0, guessedN=0; const missing=[];
+
+    phase=2;
+    const final={}, dbg=[]; let flags=[];
+    if(loc.b>0){
+      try{
+        dw = await Tesseract.createWorker('eng', 1, {});
+        await dw.setParameters({tessedit_pageseg_mode:'10', tessedit_char_whitelist:'1234'});
+      }catch(_){ dw=null; }
+      const WL='早晚休假美甲預約約1234';
+      const top=Math.max(0,loc.ny-loc.nh*0.7), hh=Math.min(canvas.height-top, loc.nh*1.4);
+      await worker.setParameters({tessedit_pageseg_mode:'7', tessedit_char_whitelist:WL});
+      for(let d=1; d<=dim; d++){
+        setProgress(0.62+0.35*d/dim, '逐格辨識 '+d+' / '+dim+' 號…');
+        try{
+          let sx=loc.a+loc.b*d-loc.b*0.45, sw=loc.b*0.9;
+          if(sx<0){ sw+=sx; sx=0; }
+          if(sx+sw>canvas.width) sw=canvas.width-sx;
+          if(sw<10){ dbg.push(d+'：超出圖片範圍'); continue; }
+          const pc=prepCell(canvas,sx,top,sw,hh);
+          if(pc.blank){ dbg.push(d+'：空白格'); continue; }
+          let raw=((await worker.recognize(pc.cv)).data.text||'').trim();
+          let pr=parseCell(raw);
+          if(!pr){
+            await worker.setParameters({tessedit_char_whitelist:''});
+            const raw2=((await worker.recognize(pc.cv)).data.text||'').trim();
+            await worker.setParameters({tessedit_char_whitelist:WL});
+            raw += (raw2 ? ' ／ '+raw2 : '');
+            pr=parseCell(raw2);
+          }
+          let note='';
+          if(pr && pr.pre && dw){
+            const dc=digitCrop(pc);
+            if(dc){
+              const dr=((await dw.recognize(dc)).data.text||'').trim();
+              const dm=dr.match(/[1-4]/);
+              if(dm){
+                if(pr.dg && pr.dg!==dm[0]){ flags.push(d); note=' (整格讀成'+pr.dg+'，單獨讀數字為'+dm[0]+')'; }
+                pr.dg=dm[0]; pr.key=pr.pre+dm[0];
+              }
+            }
+          }
+          if(pr && !/\?/.test(pr.key)){
+            final[d]=pr.key; if(pr.guessed) flags.push(d);
+          }else if(m1[d]){
+            final[d]=m1[d].key; if(m1[d].guessed) flags.push(d);
+            note+=' (改用整張表格辨識結果)';
+          }
+          dbg.push(d+'：「'+raw+'」→ '+(final[d]||'—')+note);
+        }catch(errc){ console.warn('cell',d,errc); dbg.push(d+'：辨識錯誤'); }
+      }
+    }else{
+      Object.keys(m1).forEach(d=>{ final[d]=m1[d].key; if(m1[d].guessed) flags.push(+d); });
+      dbg.push('找不到日期表頭，改用整張表格依序對應。');
+    }
+    await worker.terminate(); if(dw) await dw.terminate();
+    setProgress(0.98,'整理辨識結果…');
+
+    let count=0; const missing=[];
     for(let d=1; d<=dim; d++){
-      let pick = m2[d] || m1[d];
-      if(m1[d] && m2[d] && m2[d].guessed && !m1[d].guessed) pick = m1[d];
-      const sh = pick && SHIFTS.find(s=>s.key===pick.key);
-      if(sh){ data[keyOf(y,m,d)] = sh.full; count++; if(pick.guessed) guessedN++; }
+      const sh = final[d] && SHIFTS.find(x=>x.key===final[d]);
+      if(sh){ data[keyOf(y,m,d)] = sh.full; count++; }
       else missing.push(d);
     }
     saveAll(data); render();
+    flags=[...new Set(flags)].sort((a,b)=>a-b);
     setProgress(1,'匯入完成：'+y+'年'+(m+1)+'月，共填入 '+count+' 天。');
-    let msg = '已填入 '+count+' / '+dim+' 天。';
-    if(!(loc.b>0)) msg += '（找不到日期表頭，是依序從 1 號開始對應，請務必核對。）';
-    if(guessedN) msg += ' 其中 '+guessedN+' 天的「晚」字是依數字推測的，請核對。';
-    if(missing.length) msg += ' 未辨識的日期：'+missing.join('、')+' 號，請手動點選補上。';
-    const rawShow = (t2 ? t2.raw : t1.raw) || '';
-    msg += '\n辨識原文：'+rawShow.slice(0,160);
+    let msg='已填入 '+count+' / '+dim+' 天。';
+    if(!(loc.b>0)) msg+='（找不到日期表頭，是依序從 1 號開始對應，請務必核對。）';
+    if(flags.length) msg+=' 這幾天不太確定，請核對：'+flags.join('、')+' 號。';
+    if(missing.length) msg+=' 未辨識：'+missing.join('、')+' 號，可用「快速填入模式」補上。';
     $('banner').style.whiteSpace='pre-wrap';
-    showBanner(missing.length||guessedN||!(loc.b>0) ? 'warn':'ok', msg);
+    showBanner(missing.length||flags.length||!(loc.b>0) ? 'warn':'ok', msg);
+    $('dbgText').textContent=dbg.join('\n');
+    $('dbgBox').style.display='block';
+    if(loc.b>0) drawDebug(canvas, loc, dim, final);
   }catch(err){
     console.error(err);
+    try{ if(worker) await worker.terminate(); if(dw) await dw.terminate(); }catch(_){}
     setProgress(0,'辨識失敗');
     showBanner('err','辨識失敗：'+(err && err.message ? err.message : err));
   }
