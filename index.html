@@ -120,6 +120,7 @@ input[type=file]{display:none}
 
 <div class="card stack">
   <button id="syncBtn">⏰ 手動同步明日鬧鐘</button>
+  <button class="secondary" id="exportBtn">📲 同步班表到捷徑（每次匯入後按一次）</button>
   <div class="banner" id="banner"></div>
 </div>
 
@@ -276,15 +277,35 @@ function syncTomorrow(){
   const label = (t.getMonth()+1)+'/'+t.getDate();
   const s = data[k];
   if(!s){ showBanner('warn','明日未排班（'+label+'）'); return; }
-  const url = 'shortcuts://run-shortcut?name='+encodeURIComponent('鬧鐘2')+'&input=text&text='+encodeURIComponent(s);
+  const code = infoOf(s).short;                   // 只傳簡稱，例如「早3」「晚2」「休假」（捷徑裡的條件是「是 早1」這種完全相符）
+  const url = 'shortcuts://run-shortcut?name='+encodeURIComponent('鬧鐘2')+'&input=text&text='+encodeURIComponent(code);
   const wrap = document.createElement('div');
-  wrap.appendChild(document.createTextNode('明天 '+label+' 班別：'+s+'，正在開啟捷徑… 若沒有自動跳轉，請點 '));
+  wrap.appendChild(document.createTextNode('明天 '+label+' 班別：'+s+'，傳送給捷徑的文字：「'+code+'」。正在開啟捷徑… 若沒有自動跳轉，請點 '));
   const a = document.createElement('a'); a.href = url; a.textContent = '這裡執行捷徑';
   wrap.appendChild(a);
   showBanner('ok', wrap);
   window.location.href = url;
 }
 $('syncBtn').onclick = syncTomorrow;
+
+/* 把「今天起」的班表整批傳給捷徑「同步班表」，由捷徑存成檔案，之後每晚由捷徑自己查明天 */
+function syncAll(){
+  const t=new Date();
+  const todayKey=keyOf(t.getFullYear(),t.getMonth(),t.getDate());
+  const lim=new Date(t); lim.setDate(lim.getDate()+92);
+  const limKey=keyOf(lim.getFullYear(),lim.getMonth(),lim.getDate());
+  const keys=Object.keys(data).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k) && k>=todayKey && k<=limKey).sort();
+  if(!keys.length){ showBanner('warn','今天以後沒有任何排班資料可以同步。'); return; }
+  const rows=keys.map(k=>k+'='+infoOf(data[k]).short);
+  const url='shortcuts://run-shortcut?name='+encodeURIComponent('同步班表')+'&input=text&text='+encodeURIComponent(rows.join('\n'));
+  const wrap=document.createElement('div');
+  wrap.appendChild(document.createTextNode('已整理 '+rows.length+' 天班表（'+keys[0]+' ～ '+keys[keys.length-1]+'），正在傳給捷徑「同步班表」… 若沒有自動跳轉，請點 '));
+  const a=document.createElement('a'); a.href=url; a.textContent='這裡執行捷徑';
+  wrap.appendChild(a);
+  showBanner('ok',wrap);
+  window.location.href=url;
+}
+$('exportBtn').onclick=syncAll;
 
 /* ========== OCR 匯入 ========== */
 function setProgress(p, msg){
@@ -540,13 +561,23 @@ function drawDebug(src, loc, dim, final){
   }catch(e){ console.warn(e); }
 }
 
+function detectMonth(words){
+  const txt=words.map(w=>(w.text||'').replace(/\s+/g,'')).join('');
+  const cn={'十二':12,'十一':11,'十':10,'九':9,'八':8,'七':7,'六':6,'五':5,'四':4,'三':3,'二':2,'一':1};
+  let mt=txt.match(/(20\d\d)?(十二|十一|十|九|八|七|六|五|四|三|二|一)月排班/);
+  if(mt) return {year:mt[1]?+mt[1]:null, month:cn[mt[2]]};
+  mt=txt.match(/(20\d\d)?(1[0-2]|[1-9])月排班/);
+  if(mt) return {year:mt[1]?+mt[1]:null, month:+mt[2]};
+  return null;
+}
+
 $('file').addEventListener('change', async e=>{
   const f = e.target.files && e.target.files[0];
   e.target.value='';
   if(!f) return;
   if(typeof Tesseract==='undefined'){ showBanner('err','Tesseract.js 載入失敗，請確認網路連線後重新整理頁面。'); return; }
-  const y=viewY, m=viewM, dim=daysIn(y,m);
-  let phase=1, worker=null, dw=null;
+  let y=viewY, m=viewM, dim=daysIn(y,m);
+  let phase=1, worker=null, dw=null, monthNote='';
   try{
     setProgress(0.02,'處理圖片中…');
     const canvas = await loadCanvas(f);
@@ -561,6 +592,14 @@ $('file').addEventListener('change', async e=>{
     const res = await worker.recognize(canvas, {}, {blocks:true});
 
     const words = getWords(res.data);
+    const det = detectMonth(words);
+    if(det && (det.month!==m+1 || (det.year && det.year!==y))){
+      const ty=det.year||y;
+      if(confirm('圖片標題看起來是「'+ty+'年'+det.month+'月」排班表，但目前月曆顯示的是 '+y+'年'+(m+1)+'月。\n\n按「確定」：改填入 '+ty+'年'+det.month+'月\n按「取消」：維持填入 '+y+'年'+(m+1)+'月')){
+        y=ty; m=det.month-1; dim=daysIn(y,m); viewY=y; viewM=m; render();
+        monthNote='（已切換到 '+y+'年'+(m+1)+'月）';
+      }
+    }
     const loc = locate(words, dim);
     if(loc.error){ await worker.terminate(); setProgress(1,'辨識完成，但沒有結果。'); showBanner('err', loc.error); return; }
 
@@ -635,10 +674,11 @@ $('file').addEventListener('change', async e=>{
     saveAll(data); render();
     flags=[...new Set(flags)].sort((a,b)=>a-b);
     setProgress(1,'匯入完成：'+y+'年'+(m+1)+'月，共填入 '+count+' 天。');
-    let msg='已填入 '+count+' / '+dim+' 天。';
+    let msg=(monthNote?monthNote+' ':'')+'已填入 '+count+' / '+dim+' 天。';
     if(!(loc.b>0)) msg+='（找不到日期表頭，是依序從 1 號開始對應，請務必核對。）';
     if(flags.length) msg+=' 這幾天不太確定，請核對：'+flags.join('、')+' 號。';
     if(missing.length) msg+=' 未辨識：'+missing.join('、')+' 號，可用「快速填入模式」補上。';
+    msg+='\n核對完請按下方「📲 同步班表到捷徑」，鬧鐘才會用到新班表。';
     $('banner').style.whiteSpace='pre-wrap';
     showBanner(missing.length||flags.length||!(loc.b>0) ? 'warn':'ok', msg);
     $('dbgText').textContent=dbg.join('\n');
