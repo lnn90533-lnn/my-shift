@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="排班">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>排班月曆</title>
+<style>
+:root{
+  --bg:#f2f2f7; --card:#ffffff; --text:#1c1c1e; --sub:#8e8e93; --line:#e5e5ea;
+  --accent:#0a84ff; --today:#0a84ff;
+  --early:#ff9f0a; --late:#5e5ce6; --nail:#ff375f; --off:#30d158; --other:#8e8e93;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#000000; --card:#1c1c1e; --text:#f2f2f7; --sub:#98989f; --line:#38383a; --accent:#0a84ff; }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang TC","Noto Sans TC",sans-serif;}
+body{padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 24px);max-width:520px;margin:0 auto;}
+.card{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px;}
+button,label.btn{font:inherit;border:0;border-radius:14px;padding:14px 16px;font-size:17px;font-weight:600;cursor:pointer;
+  background:var(--accent);color:#fff;width:100%;display:block;text-align:center;}
+button:active,label.btn:active{opacity:.7}
+button.secondary,label.btn.secondary{background:var(--bg);color:var(--accent);}
+.row{display:flex;gap:10px}
+.row>*{flex:1}
+.stack>*+*{margin-top:10px}
+input[type=file]{display:none}
+
+.nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.nav h1{font-size:22px;margin:0;font-weight:700}
+.nav button{width:48px;height:44px;padding:0;font-size:22px;background:var(--bg);color:var(--accent)}
+.todaybtn{width:auto !important;padding:0 14px !important;font-size:15px !important}
+
+.week,.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.week div{text-align:center;font-size:13px;color:var(--sub);padding:4px 0}
+.cell{min-height:64px;border-radius:10px;background:var(--bg);padding:4px 2px;display:flex;flex-direction:column;align-items:center;cursor:pointer;overflow:hidden}
+.cell.empty{background:transparent;cursor:default}
+.cell .d{font-size:14px;font-weight:600;width:24px;height:24px;line-height:24px;text-align:center;border-radius:50%}
+.cell.today .d{background:var(--today);color:#fff}
+.cell.sun .d{color:#ff453a}
+.cell.today.sun .d{color:#fff}
+.tag{margin-top:3px;font-size:11px;font-weight:700;color:#fff;border-radius:6px;padding:2px 4px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:clip}
+.tag.early{background:var(--early)} .tag.late{background:var(--late)}
+.tag.nail{background:var(--nail)} .tag.off{background:var(--off)} .tag.other{background:var(--other)}
+.tag small{display:block;font-size:9px;font-weight:500;opacity:.9;text-align:center}
+
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:var(--sub);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+
+.progress{height:10px;background:var(--bg);border-radius:6px;overflow:hidden;display:none}
+.progress div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.note{font-size:14px;color:var(--sub);line-height:1.5;word-break:break-all}
+.banner{border-radius:12px;padding:12px;font-size:15px;line-height:1.5;display:none;word-break:break-all}
+.banner.ok{display:block;background:rgba(48,209,88,.15);color:var(--text)}
+.banner.warn{display:block;background:rgba(255,159,10,.18);color:var(--text)}
+.banner.err{display:block;background:rgba(255,69,58,.15);color:var(--text)}
+.banner a{color:var(--accent);font-weight:600}
+
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:10}
+.mask.show{display:flex}
+.sheet{background:var(--card);width:100%;max-width:520px;border-radius:22px 22px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom) + 16px);max-height:88vh;overflow:auto}
+.sheet h2{margin:0 0 12px;font-size:19px;text-align:center}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.opt{background:var(--bg);color:var(--text);padding:14px 8px;font-size:16px;border-left:6px solid var(--other);text-align:left}
+.opt.early{border-color:var(--early)} .opt.late{border-color:var(--late)}
+.opt.nail{border-color:var(--nail)} .opt.off{border-color:var(--off)}
+.opt.sel{outline:3px solid var(--accent)}
+.opt.wide{grid-column:1 / -1}
+.sheet .foot{margin-top:12px}
+.clear{background:rgba(255,69,58,.15);color:#ff453a}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div class="nav">
+    <button id="prev" aria-label="上個月">‹</button>
+    <h1 id="title">—</h1>
+    <button id="next" aria-label="下個月">›</button>
+  </div>
+  <div class="week"><div>日</div><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div></div>
+  <div class="grid" id="grid"></div>
+  <div class="legend">
+    <span><i style="background:var(--early)"></i>早班</span>
+    <span><i style="background:var(--late)"></i>晚班</span>
+    <span><i style="background:var(--nail)"></i>美甲預約</span>
+    <span><i style="background:var(--off)"></i>休假</span>
+  </div>
+</div>
+
+<div class="card stack">
+  <label class="btn" for="file">📷 上傳排班表圖片自動匯入</label>
+  <input type="file" id="file" accept="image/*">
+  <div class="progress" id="pbar"><div id="pfill"></div></div>
+  <div class="note" id="pmsg">辨識後會填入目前顯示的月份，可再點日期微調。</div>
+  <button class="secondary todaybtn" id="todayBtn" style="width:100% !important;display:none">回到今天</button>
+</div>
+
+<div class="card stack">
+  <button id="syncBtn">⏰ 手動同步明日鬧鐘</button>
+  <div class="banner" id="banner"></div>
+</div>
+
+<div class="mask" id="mask">
+  <div class="sheet" id="sheet">
+    <h2 id="sheetTitle"></h2>
+    <div class="opts" id="opts"></div>
+    <div class="foot stack">
+      <button class="clear" id="clearBtn">清除這天的班別</button>
+      <button class="secondary" id="closeBtn">取消</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+(function(){
+'use strict';
+
+/* ========== 班別定義 ========== */
+const SHIFTS = [
+  {key:'早1', full:'早1 8:00',  type:'early', short:'早1', time:'8:00'},
+  {key:'早2', full:'早2 8:30',  type:'early', short:'早2', time:'8:30'},
+  {key:'早3', full:'早3 9:00',  type:'early', short:'早3', time:'9:00'},
+  {key:'早4', full:'早4 10:00', type:'early', short:'早4', time:'10:00'},
+  {key:'晚1', full:'晚1 11:00', type:'late',  short:'晚1', time:'11:00'},
+  {key:'晚2', full:'晚2 12:00', type:'late',  short:'晚2', time:'12:00'},
+  {key:'晚3', full:'晚3 13:00', type:'late',  short:'晚3', time:'13:00'},
+  {key:'晚4', full:'晚4 14:00', type:'late',  short:'晚4', time:'14:00'},
+  {key:'美甲', full:'美甲預約', type:'nail',  short:'美甲', time:''},
+  {key:'休',  full:'休假 ʚĭɞ ˃ ᵕ ˂', type:'off', short:'休假', time:''}
+];
+const STORE_KEY = 'shift_calendar_v1';
+
+/* ========== 儲存 ========== */
+function loadAll(){
+  try{ return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; }catch(e){ return {}; }
+}
+function saveAll(obj){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(obj)); }catch(e){ alert('無法儲存資料（可能是無痕模式或儲存空間被停用）'); }
+}
+let data = loadAll();
+
+/* ========== 日期工具 ========== */
+const pad = n => String(n).padStart(2,'0');
+const keyOf = (y,m,d) => y+'-'+pad(m+1)+'-'+pad(d);          // m: 0-11
+const daysIn = (y,m) => new Date(y,m+1,0).getDate();
+const WK = ['日','一','二','三','四','五','六'];
+const now = new Date();
+let viewY = now.getFullYear(), viewM = now.getMonth();
+
+function infoOf(full){
+  return SHIFTS.find(s=>s.full===full) || {full, type:'other', short:String(full).slice(0,3), time:''};
+}
+
+/* ========== 月曆渲染 ========== */
+const $ = id => document.getElementById(id);
+function render(){
+  $('title').textContent = viewY+'年'+(viewM+1)+'月';
+  const grid = $('grid'); grid.innerHTML='';
+  const first = new Date(viewY,viewM,1).getDay();
+  const dim = daysIn(viewY,viewM);
+  const t = new Date();
+  const isCurMonth = (t.getFullYear()===viewY && t.getMonth()===viewM);
+  $('todayBtn').style.display = isCurMonth ? 'none' : 'block';
+
+  for(let i=0;i<first;i++){ const e=document.createElement('div'); e.className='cell empty'; grid.appendChild(e); }
+  for(let d=1; d<=dim; d++){
+    const cell = document.createElement('div');
+    const wd = new Date(viewY,viewM,d).getDay();
+    cell.className = 'cell' + (wd===0?' sun':'') + (isCurMonth && t.getDate()===d ? ' today':'');
+    const num = document.createElement('div'); num.className='d'; num.textContent=d;
+    cell.appendChild(num);
+    const val = data[keyOf(viewY,viewM,d)];
+    if(val){
+      const inf = infoOf(val);
+      const tag = document.createElement('div');
+      tag.className = 'tag '+inf.type;
+      tag.textContent = inf.short;
+      if(inf.time){ const s=document.createElement('small'); s.textContent=inf.time; tag.appendChild(s); }
+      cell.appendChild(tag);
+    }
+    cell.addEventListener('click', ()=>openSheet(d));
+    grid.appendChild(cell);
+  }
+}
+
+$('prev').onclick = ()=>{ viewM--; if(viewM<0){viewM=11;viewY--;} render(); };
+$('next').onclick = ()=>{ viewM++; if(viewM>11){viewM=0;viewY++;} render(); };
+$('todayBtn').onclick = ()=>{ const t=new Date(); viewY=t.getFullYear(); viewM=t.getMonth(); render(); };
+
+/* ========== 選擇班別（底部面板） ========== */
+let editDay = null;
+function openSheet(d){
+  editDay = d;
+  const k = keyOf(viewY,viewM,d);
+  const wd = WK[new Date(viewY,viewM,d).getDay()];
+  $('sheetTitle').textContent = (viewM+1)+'月'+d+'日（'+wd+'）';
+  const box = $('opts'); box.innerHTML='';
+  SHIFTS.forEach(s=>{
+    const b = document.createElement('button');
+    b.className = 'opt '+s.type+(data[k]===s.full?' sel':'')+(s.type==='off'||s.type==='nail'?' wide':'');
+    b.textContent = s.full;
+    b.onclick = ()=>{ data[k]=s.full; saveAll(data); closeSheet(); render(); };
+    box.appendChild(b);
+  });
+  $('mask').classList.add('show');
+}
+function closeSheet(){ $('mask').classList.remove('show'); editDay=null; }
+$('closeBtn').onclick = closeSheet;
+$('mask').addEventListener('click', e=>{ if(e.target===$('mask')) closeSheet(); });
+$('clearBtn').onclick = ()=>{
+  if(editDay==null) return;
+  delete data[keyOf(viewY,viewM,editDay)];
+  saveAll(data); closeSheet(); render();
+};
+
+/* ========== 明日鬧鐘 / 捷徑 ========== */
+function showBanner(cls, nodeOrText){
+  const b = $('banner'); b.className = 'banner '+cls; b.innerHTML='';
+  if(typeof nodeOrText==='string') b.textContent = nodeOrText; else b.appendChild(nodeOrText);
+}
+function syncTomorrow(){
+  const t = new Date();
+  t.setDate(t.getDate()+1);                       // 自動處理跨月、跨年（31號→下月1號）
+  const k = keyOf(t.getFullYear(), t.getMonth(), t.getDate());
+  const label = (t.getMonth()+1)+'/'+t.getDate();
+  const s = data[k];
+  if(!s){ showBanner('warn','明日未排班（'+label+'）'); return; }
+  const url = 'shortcuts://run-shortcut?name='+encodeURIComponent('鬧鐘')+'&input=text&text='+encodeURIComponent(s);
+  const wrap = document.createElement('div');
+  wrap.appendChild(document.createTextNode('明天 '+label+' 班別：'+s+'，正在開啟捷徑… 若沒有自動跳轉，請點 '));
+  const a = document.createElement('a'); a.href = url; a.textContent = '這裡執行捷徑';
+  wrap.appendChild(a);
+  showBanner('ok', wrap);
+  window.location.href = url;
+}
+$('syncBtn').onclick = syncTomorrow;
+
+/* ========== OCR 匯入 ========== */
+function setProgress(p, msg){
+  $('pbar').style.display = 'block';
+  $('pfill').style.width = Math.round(Math.max(0,Math.min(1,p))*100)+'%';
+  if(msg) $('pmsg').textContent = msg;
+}
+
+function loadCanvas(file){
+  return new Promise((resolve,reject)=>{
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = ()=>{
+      let w = img.naturalWidth, h = img.naturalHeight;
+      const target = 2600;                       // 小圖放大、超大圖縮小，兼顧辨識率與速度
+      let scale = 1;
+      if(w < target) scale = Math.min(target/w, 3);
+      else if(w > 3600) scale = 3600/w;
+      const c = document.createElement('canvas');
+      c.width = Math.round(w*scale); c.height = Math.round(h*scale);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(url);
+      resolve(c);
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error('圖片讀取失敗')); };
+    img.src = url;
+  });
+}
+
+function getWords(d){
+  if(d.words && d.words.length) return d.words;
+  const out=[];
+  (d.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(l=>(l.words||[]).forEach(w=>out.push(w)))));
+  return out;
+}
+
+const CHAR_FIX = {
+  'l':'1','I':'1','|':'1','!':'1','i':'1','一':'1','１':'1',
+  '二':'2','Z':'2','乙':'2','２':'2',
+  '三':'3','３':'3',
+  '四':'4','４':'4',
+  '睌':'晚','晥':'晚','旱':'早','体':'休','杯':'休','约':'甲','約':'預'
+};
+
+function parseSchedule(words, y, m){
+  const dim = daysIn(y,m);
+
+  // 1) 找「小慈」所在字詞
+  const cands = words.filter(w=>/慈/.test(w.text||''));
+  if(!cands.length) return {error:'找不到「小慈」這一列，請確認圖片清晰、姓名欄有被拍到。'};
+  cands.sort((a,b)=>{
+    const sa = /小慈/.test(a.text)?0:1, sb = /小慈/.test(b.text)?0:1;
+    if(sa!==sb) return sa-sb;
+    return a.bbox.x0 - b.bbox.x0;
+  });
+  const nameW = cands[0];
+  const ny = (nameW.bbox.y0+nameW.bbox.y1)/2;
+  const nh = Math.max(nameW.bbox.y1-nameW.bbox.y0, 12);
+
+  // 2) 取出同一列的所有字元（依 x 排序）
+  const chars=[];
+  words.forEach(w=>{
+    const t=(w.text||'').replace(/\s+/g,'');
+    if(!t) return;
+    const {x0,y0,x1,y1}=w.bbox;
+    const cy=(y0+y1)/2;
+    if(Math.abs(cy-ny) > nh*0.75) return;
+    const arr=[...t], cw=(x1-x0)/arr.length;
+    arr.forEach((ch,i)=>chars.push({ch, x:x0+cw*(i+0.5)}));
+  });
+  chars.sort((a,b)=>a.x-b.x);
+  const idx = chars.findIndex(c=>c.ch==='慈');
+  const rowChars = chars.slice(idx>=0 ? idx+1 : 0).map(c=>({ch: CHAR_FIX[c.ch]||c.ch, x:c.x}));
+  const s = rowChars.map(c=>c.ch).join('');
+
+  // 3) 切出班別 token
+  const tokens=[];
+  const re = /[早晚][1-4]|美甲|預約|休/g;
+  let mt;
+  while((mt = re.exec(s))){
+    const len = mt[0].length;
+    let sx=0; for(let i=0;i<len;i++) sx += rowChars[mt.index+i].x;
+    let key = mt[0];
+    if(key==='預約') key='美甲';
+    tokens.push({key, x:sx/len});
+  }
+  if(!tokens.length) return {error:'「小慈」這一列沒有辨識到任何班別文字。'};
+
+  // 4) 找日期表頭（1~31 數字列），建立 x ↔ 日期 的對應
+  const nums = words.filter(w=>{
+    const t=(w.text||'').trim();
+    if(!/^\d{1,2}$/.test(t)) return false;
+    const v=+t; if(v<1||v>dim) return false;
+    return (w.bbox.y0+w.bbox.y1)/2 < ny - nh*0.5;
+  }).map(w=>({v:+w.text.trim(), x:(w.bbox.x0+w.bbox.x1)/2, y:(w.bbox.y0+w.bbox.y1)/2}));
+  nums.sort((a,b)=>a.y-b.y);
+  const groups=[];
+  nums.forEach(n=>{
+    const g = groups.find(g=>Math.abs(g.y - n.y) < nh*0.8);
+    if(g){ g.items.push(n); g.y = g.items.reduce((s,i)=>s+i.y,0)/g.items.length; }
+    else groups.push({y:n.y, items:[n]});
+  });
+  let best=null, bestN=0;
+  groups.forEach(g=>{
+    const uniq = new Map(); g.items.forEach(i=>{ if(!uniq.has(i.v)) uniq.set(i.v,i); });
+    if(uniq.size>bestN){ bestN=uniq.size; best=[...uniq.values()]; }
+  });
+
+  const result = {};          // 日 -> key
+  let mode = 'header';
+  let a=0,b=0;
+  if(best && best.length>=4){
+    const n=best.length;
+    const sx=best.reduce((s,i)=>s+i.v,0), sy=best.reduce((s,i)=>s+i.x,0);
+    const sxx=best.reduce((s,i)=>s+i.v*i.v,0), sxy=best.reduce((s,i)=>s+i.v*i.x,0);
+    const den = n*sxx - sx*sx;
+    if(den!==0){ b=(n*sxy - sx*sy)/den; a=(sy - b*sx)/n; }
+  }
+  if(b>0){
+    tokens.forEach(t=>{
+      const d = Math.round((t.x - a)/b);
+      if(d<1||d>dim) return;
+      const dist = Math.abs(t.x-(a+b*d));
+      if(dist > b*0.6) return;
+      if(!result[d] || dist < result[d].dist) result[d] = {key:t.key, dist};
+    });
+  }else{
+    mode = 'sequence';        // 找不到日期表頭：依序對應 1 號起
+    tokens.slice(0,dim).forEach((t,i)=>{ result[i+1] = {key:t.key, dist:0}; });
+  }
+  const out={}; Object.keys(result).forEach(d=>out[d]=result[d].key);
+  return {map:out, mode, tokenCount:tokens.length, dim};
+}
+
+$('file').addEventListener('change', async e=>{
+  const f = e.target.files && e.target.files[0];
+  e.target.value='';
+  if(!f) return;
+  if(typeof Tesseract==='undefined'){ showBanner('err','Tesseract.js 載入失敗，請確認網路連線後重新整理頁面。'); return; }
+  const y=viewY, m=viewM;
+  try{
+    setProgress(0.02,'處理圖片中…');
+    const canvas = await loadCanvas(f);
+    const worker = await Tesseract.createWorker('chi_tra+eng', 1, {
+      logger: msg=>{
+        if(msg.status==='recognizing text') setProgress(0.2+msg.progress*0.75, '辨識中… '+Math.round(msg.progress*100)+'%');
+        else if(/loading|initializ/.test(msg.status)) setProgress(0.05+(msg.progress||0)*0.15, '載入辨識引擎與繁中語言包（首次較久）…');
+      }
+    });
+    try{ await worker.setParameters({tessedit_pageseg_mode:'11', preserve_interword_spaces:'1'}); }catch(_){}
+    const res = await worker.recognize(canvas, {}, {blocks:true});
+    await worker.terminate();
+    setProgress(0.97,'整理辨識結果…');
+
+    const words = getWords(res.data);
+    const r = parseSchedule(words, y, m);
+    if(r.error){ setProgress(1,'辨識完成，但沒有結果。'); showBanner('err', r.error); return; }
+
+    let count=0; const missing=[];
+    for(let d=1; d<=r.dim; d++){
+      const k = r.map[d];
+      if(k){
+        const sh = SHIFTS.find(s=>s.key===k);
+        if(sh){ data[keyOf(y,m,d)] = sh.full; count++; continue; }
+      }
+      missing.push(d);
+    }
+    saveAll(data); render();
+    setProgress(1,'匯入完成：'+y+'年'+(m+1)+'月，共填入 '+count+' 天。');
+    let msg = '已填入 '+count+' / '+r.dim+' 天。';
+    if(r.mode==='sequence') msg += '（找不到日期表頭，是依序從 1 號開始對應，請務必核對。）';
+    if(missing.length) msg += ' 未辨識的日期：'+missing.join('、')+' 號，請手動點選補上。';
+    showBanner(missing.length||r.mode==='sequence' ? 'warn':'ok', msg);
+  }catch(err){
+    console.error(err);
+    setProgress(0,'辨識失敗');
+    showBanner('err','辨識失敗：'+(err && err.message ? err.message : err));
+  }
+});
+
+/* ========== 啟動 ========== */
+render();
+if(new URLSearchParams(location.search).get('auto')==='tomorrow'){ syncTomorrow(); }
+})();
+</script>
+</body>
+</html>
