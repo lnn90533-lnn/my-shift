@@ -605,8 +605,8 @@ $('file').addEventListener('change', async e=>{
               const dr=((await dw.recognize(dc)).data.text||'').trim();
               const dm=dr.match(/[1-4]/);
               if(dm){
-                if(pr.dg && pr.dg!==dm[0]){ flags.push(d); note=' (整格讀成'+pr.dg+'，單獨讀數字為'+dm[0]+')'; }
-                pr.dg=dm[0]; pr.key=pr.pre+dm[0];
+                if(pr.dg && pr.dg!==dm[0]){ flags.push(d); note=' (整格讀成'+pr.dg+'，單獨讀數字為'+dm[0]+'，採用整格結果)'; }
+                else if(!pr.dg){ pr.dg=dm[0]; pr.key=pr.pre+dm[0]; }
               }
             }
           }
